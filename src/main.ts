@@ -1,456 +1,231 @@
-import {
-  filterGroups,
-  isPostCategory,
-  parseGroups,
-  parsePosts,
-  validateGroup,
-  validatePostContent,
-  type CommunityPost,
-  type PostCategory,
-  type StudentGroup,
-} from "./community";
-import { isSupabaseConfigured } from "./supabase";
-import { initializeSocialCommunity } from "./social";
-import "./style.css";
+/* ==========================================================================
+   MATCHAT — MAIN ENTRY POINT
+   Initializes layout, routing, and pages
+   ========================================================================== */
 
-function element<K extends keyof HTMLElementTagNameMap>(
-  tagName: K,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tagName);
-  if (className) node.className = className;
-  return node;
-}
+import './design-tokens.css';
+import { createLayout } from './components/Layout.tsx';
+import { createLobbyPage } from './pages/Lobby.tsx';
+import { db, ensureProfile } from './store/game';
+import { AVATARS } from './avatars';
+import { routeFromPathname, toAppPath } from './lib/routes';
 
-function requiredElement<T extends HTMLElement>(selector: string): T {
-  const node = document.querySelector<T>(selector);
-  if (!node) throw new Error(`Sayfa bileşeni bulunamadı: ${selector}`);
-  return node;
-}
-
-type Theme = "light" | "dark";
-
-const themeToggle = requiredElement<HTMLButtonElement>("#theme-toggle");
-const themeStatus = requiredElement<HTMLElement>("#theme-status");
-const themeStorageKey = "fikirfonksiyonu-theme";
-const themeColor = document.querySelector<HTMLMetaElement>(
-  'meta[name="theme-color"]',
-);
-let savedTheme: Theme = "light";
-
-try {
-  savedTheme =
-    window.localStorage.getItem(themeStorageKey) === "dark" ? "dark" : "light";
-} catch {
-  themeStatus.textContent =
-    "Tema tercihi bu tarayıcıdan okunamadı; tema bu oturum için değiştirilebilir.";
-}
-
-function applyTheme(theme: Theme, persist = false): void {
-  const isDark = theme === "dark";
-  const nextLabel = isDark ? "Açık temaya geç" : "Koyu temaya geç";
-  document.documentElement.dataset.theme = theme;
-  themeToggle.setAttribute("aria-pressed", String(isDark));
-  themeToggle.setAttribute("aria-label", nextLabel);
-  themeToggle.title = nextLabel;
-  themeColor?.setAttribute("content", isDark ? "#080d16" : "#f0f0f0");
-
-  if (!persist) return;
-
-  try {
-    window.localStorage.setItem(themeStorageKey, theme);
-    themeStatus.textContent = "";
-  } catch {
-    themeStatus.textContent =
-      "Tema değişti ancak tercihin bu tarayıcıya kaydedilemedi.";
+// Global types
+declare global {
+  interface Window {
+    matchatLayout: ReturnType<typeof createLayout>;
+    matchatCurrentPage: { destroy?: () => void } | null;
   }
 }
 
-applyTheme(savedTheme);
-themeToggle.addEventListener("click", () => {
-  const currentTheme =
-    document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-  applyTheme(currentTheme === "dark" ? "light" : "dark", true);
-});
-
-const courseDialog = requiredElement<HTMLDialogElement>("#course-dialog");
-const courseDialogClose = requiredElement<HTMLButtonElement>(
-  "#course-dialog-close",
-);
-const communityFeed = requiredElement<HTMLElement>("#community-feed");
-const communityStatus = requiredElement<HTMLElement>("#community-status");
-const feedEmpty = requiredElement<HTMLElement>("#feed-empty");
-const postForm = requiredElement<HTMLFormElement>("#post-form");
-const postContent = requiredElement<HTMLTextAreaElement>("#post-content");
-const postCategory = requiredElement<HTMLSelectElement>("#post-category");
-const postCounter = requiredElement<HTMLElement>("#post-counter");
-const groupList = requiredElement<HTMLElement>("#group-list");
-const groupSearchInput = requiredElement<HTMLInputElement>("#group-search");
-const groupDialog = requiredElement<HTMLDialogElement>("#group-dialog");
-const groupForm = requiredElement<HTMLFormElement>("#group-form");
-const groupName = requiredElement<HTMLInputElement>("#group-name");
-const groupDescription =
-  requiredElement<HTMLTextAreaElement>("#group-description");
-const groupFormStatus = requiredElement<HTMLElement>("#group-form-status");
-const accountDialog = requiredElement<HTMLDialogElement>("#account-dialog");
-courseDialogClose.addEventListener("click", () => courseDialog.close());
-
-if (isSupabaseConfigured) {
-  initializeSocialCommunity();
-} else {
-const accountMessage = requiredElement<HTMLElement>(
-  "#community-account-message",
-);
-accountMessage.textContent =
-  "Bu sayfa şu an yalnızca yerel önizleme. Gerçek kayıt ve cihazlar arası eşitleme için Supabase ayarları henüz eklenmedi. Bu bölümde gerçek e-posta veya şifre kullanma.";
-
-const authForm = requiredElement<HTMLFormElement>("#account-form");
-authForm
-  .querySelectorAll<HTMLInputElement>("input")
-  .forEach((input) => (input.disabled = true));
-requiredElement<HTMLButtonElement>("#auth-submit").disabled = true;
-requiredElement<HTMLButtonElement>("#auth-forgot-button").disabled = true;
-requiredElement<HTMLButtonElement>("#account-dialog-close").addEventListener(
-  "click",
-  () => accountDialog.close(),
-);
-
-document
-  .querySelectorAll<HTMLButtonElement>("[data-auth-mode]")
-  .forEach((button) => {
-    button.addEventListener("click", () => {
-      const registering = button.dataset.authMode === "register";
-      requiredElement<HTMLElement>("#auth-register-fields").hidden =
-        !registering;
-      requiredElement<HTMLElement>("#account-dialog-title").textContent =
-        registering ? "Aramıza katıl." : "Tekrar hoş geldin.";
-      requiredElement<HTMLElement>("#account-mode-description").textContent =
-        "Hesap hizmeti henüz kurulmadı. Lütfen daha sonra tekrar dene.";
-      document
-        .querySelectorAll<HTMLButtonElement>("[data-auth-mode]")
-        .forEach((item) => {
-          const active = item === button;
-          item.classList.toggle("is-active", active);
-          item.setAttribute("aria-pressed", String(active));
-        });
-    });
-  });
-
-const postsStorageKey = "ahi-evran-community-posts";
-const groupsStorageKey = "ahi-evran-community-groups";
-const examplePosts: CommunityPost[] = [
-  {
-    id: "example-idea",
-    content:
-      "Atölye projelerinde kullanılabilecek küçük bir fikir: bölümdeki ortak ekipmanlar için basit bir ödünç alma takvimi oluştursak işimizi kolaylaştırır mı?",
-    category: "Fikir",
-    createdAt: "2026-10-28T12:00:00.000Z",
-    likes: 8,
-    liked: false,
-    example: true,
-  },
-  {
-    id: "example-study",
-    content:
-      "Termodinamik çalışırken konu özetlerini birlikte toparlayabileceğimiz bir çalışma grubu arıyorum. Katılmak isteyen var mı?",
-    category: "Ders",
-    createdAt: "2026-10-27T12:00:00.000Z",
-    likes: 5,
-    liked: false,
-    example: true,
-  },
-];
-const exampleGroups: StudentGroup[] = [
-  {
-    id: "design-workshop",
-    name: "Tasarım ve Üretim",
-    description: "Proje fikirleri, CAD ve atölye üzerine.",
-  },
-  {
-    id: "study-table",
-    name: "Ders Çalışma Masası",
-    description: "Birlikte tekrar, not paylaşımı ve soru çözümü.",
-  },
-  {
-    id: "campus-life",
-    name: "Kampüs Yaşamı",
-    description: "Etkinlikler ve kampüsten haberler.",
-  },
-];
-let communityPosts: CommunityPost[] = [];
-let studentGroups: StudentGroup[] = [];
-let activeFeedFilter = "Tümü";
-
-function showCommunityStatus(message: string): void {
-  communityStatus.textContent = message;
+/* --------------------------------------------------------------------------
+   ROUTE DEFINITIONS
+   ----------------------------------------------------------------------- */
+interface Route {
+  path: string;
+  render: (container: HTMLElement) => { destroy?: () => void } | Promise<{ destroy?: () => void }>;
+  title: string;
 }
 
-function loadLocalCollection<T>(
-  key: string,
-  parse: (value: string | null) => T[],
-  label: string,
-): T[] {
-  try {
-    return parse(window.localStorage.getItem(key));
-  } catch {
-    showCommunityStatus(
-      `${label} bu tarayıcıdan okunamadı. Önizlemeyi kullanabilirsin; veriler kaydedilmeyebilir.`,
-    );
-    return [];
-  }
-}
-
-function saveLocalCollection<T>(
-  key: string,
-  value: T[],
-  label: string,
-): boolean {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-    return true;
-  } catch {
-    showCommunityStatus(
-      `${label} bu tarayıcıya kaydedilemedi. Bu önizlemede veriler yalnızca sayfa açıkken görünür.`,
-    );
-    return false;
-  }
-}
-
-function createFeedCard(post: CommunityPost): HTMLElement {
-  const card = element("article", "feed-card");
-  const header = element("div", "feed-card__header");
-  const avatar = element("span", "avatar");
-  avatar.setAttribute("aria-hidden", "true");
-  avatar.textContent = post.example ? "K" : "S";
-
-  const identity = element("div", "feed-card__identity");
-  const name = element("p", "feed-card__name");
-  name.textContent = post.example ? "Kampüsten bir öğrenci" : "Bu cihazdan sen";
-  const meta = element("p", "feed-card__meta");
-  meta.textContent = post.example
-    ? "Örnek paylaşım"
-    : new Intl.DateTimeFormat("tr-TR", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(new Date(post.createdAt));
-  identity.append(name, meta);
-
-  const tag = element("span", "feed-card__tag");
-  tag.textContent = post.category;
-  header.append(avatar, identity, tag);
-
-  const body = element("p", "feed-card__body");
-  body.textContent = post.content;
-
-  const footer = element("div", "feed-card__footer");
-  const like = element("button", "feed-like");
-  like.type = "button";
-  like.setAttribute("aria-pressed", String(post.liked));
-  like.setAttribute(
-    "aria-label",
-    post.liked ? `Beğeniyi geri al, ${post.likes} beğeni` : `Beğen, ${post.likes} beğeni`,
-  );
-  like.textContent = `${post.liked ? "♥" : "♡"}  ${post.likes} beğeni`;
-  like.addEventListener("click", () => {
-    post.liked = !post.liked;
-    post.likes += post.liked ? 1 : -1;
-    if (!post.example) {
-      saveLocalCollection(postsStorageKey, communityPosts, "Paylaşımlar");
+const routes: Route[] = [
+  {
+    path: '/',
+    title: 'Matchat - Lobi',
+    render: (container) => createLobbyPage(container)
+  },
+  {
+    path: '/leaderboard',
+    title: 'Matchat - Liderlik Tablosu',
+    render: async (container) => {
+      const { createLeaderboardPage } = await import('./pages/Leaderboard.tsx');
+      return createLeaderboardPage(container);
     }
-    renderFeed();
-  });
-  footer.append(like);
-  card.append(header, body, footer);
-  return card;
-}
-
-function renderFeed(): void {
-  const allPosts = [...communityPosts, ...examplePosts]
-    .filter(
-      (post) =>
-        activeFeedFilter === "Tümü" || post.category === activeFeedFilter,
-    )
-    .sort(
-      (first, second) =>
-        Date.parse(second.createdAt) - Date.parse(first.createdAt),
-    );
-  communityFeed.replaceChildren(...allPosts.map(createFeedCard));
-  communityFeed.hidden = allPosts.length === 0;
-  feedEmpty.hidden = allPosts.length > 0;
-}
-
-function createGroupCard(group: StudentGroup): HTMLElement {
-  const card = element("article", "group-card");
-  const mark = element("span", "group-card__mark");
-  mark.setAttribute("aria-hidden", "true");
-  mark.textContent = group.name.slice(0, 1).toLocaleUpperCase("tr-TR");
-  const copy = element("div", "group-card__copy");
-  const name = element("p", "group-card__name");
-  name.textContent = group.name;
-  const description = element("p", "group-card__description");
-  description.textContent = group.description || "Yeni bir öğrenci topluluğu.";
-  copy.append(name, description);
-  card.append(mark, copy);
-  return card;
-}
-
-function renderGroups(): void {
-  const visibleGroups = filterGroups(
-    [...studentGroups, ...exampleGroups],
-    groupSearchInput.value,
-  );
-  if (visibleGroups.length === 0) {
-    const empty = element("p", "group-list__empty");
-    empty.textContent = "Aramana uygun topluluk veya sohbet bulunamadı.";
-    groupList.replaceChildren(empty);
-    return;
-  }
-  groupList.replaceChildren(...visibleGroups.map(createGroupCard));
-}
-
-groupSearchInput.addEventListener("input", renderGroups);
-
-communityPosts = loadLocalCollection(
-  postsStorageKey,
-  parsePosts,
-  "Paylaşımlar",
-);
-studentGroups = loadLocalCollection(groupsStorageKey, parseGroups, "Topluluklar");
-renderFeed();
-renderGroups();
-
-postContent.addEventListener("input", () => {
-  postCounter.textContent = `${postContent.value.length} / 500`;
-});
-postForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const result = validatePostContent(postContent.value);
-  if (!result.valid) {
-    showCommunityStatus(result.reason);
-    return;
-  }
-  if (!isPostCategory(postCategory.value)) {
-    showCommunityStatus("Bir paylaşım konusu seç.");
-    return;
-  }
-  const post: CommunityPost = {
-    id: window.crypto.randomUUID(),
-    content: result.value,
-    category: postCategory.value as PostCategory,
-    createdAt: new Date().toISOString(),
-    likes: 0,
-    liked: false,
-  };
-  communityPosts.unshift(post);
-  saveLocalCollection(postsStorageKey, communityPosts, "Paylaşım");
-  activeFeedFilter = "Tümü";
-  document
-    .querySelectorAll<HTMLButtonElement>("[data-feed-filter]")
-    .forEach((button) => {
-      const active = button.dataset.feedFilter === activeFeedFilter;
-      button.classList.toggle("is-active", active);
-      button.setAttribute("aria-pressed", String(active));
-    });
-  postForm.reset();
-  postCounter.textContent = "0 / 500";
-  showCommunityStatus(
-    "Paylaşım bu tarayıcıda eklendi. Henüz diğer öğrencilerle paylaşılmıyor.",
-  );
-  renderFeed();
-});
-
-document
-  .querySelectorAll<HTMLButtonElement>("[data-feed-filter]")
-  .forEach((button) => {
-    button.addEventListener("click", () => {
-      activeFeedFilter = button.dataset.feedFilter ?? "Tümü";
-      document
-        .querySelectorAll<HTMLButtonElement>("[data-feed-filter]")
-        .forEach((filterButton) => {
-          const active = filterButton === button;
-          filterButton.classList.toggle("is-active", active);
-          filterButton.setAttribute("aria-pressed", String(active));
-        });
-      renderFeed();
-    });
-  });
-
-requiredElement<HTMLButtonElement>("#create-group-button").addEventListener(
-  "click",
-  () => {
-    groupFormStatus.textContent = "";
-    groupDialog.showModal();
-    groupName.focus();
   },
-);
-requiredElement<HTMLButtonElement>("#group-dialog-close").addEventListener(
-  "click",
-  () => groupDialog.close(),
-);
-groupForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const result = validateGroup(groupName.value, groupDescription.value);
-  if (!result.valid) {
-    groupFormStatus.textContent = result.reason;
-    return;
+  {
+    path: '/chat',
+    title: 'Matchat - Sohbet',
+    render: async (container) => {
+      const { createChatPage } = await import('./pages/Chat.tsx');
+      return createChatPage(container);
+    }
+  },
+  {
+    path: '/profile',
+    title: 'Matchat - Profilim',
+    render: async (container) => {
+      const { createProfilePage } = await import('./pages/Profile.tsx');
+      return createProfilePage(container);
+    }
+  },
+  {
+    path: '/settings',
+    title: 'Matchat - Ayarlar',
+    render: async (container) => {
+      const { createSettingsPage } = await import('./pages/Settings.tsx');
+      return createSettingsPage(container);
+    }
+  },
+  {
+    path: '/stats',
+    title: 'Matchat - İstatistiklerim',
+    render: async (container) => {
+      const { createStatsPage } = await import('./pages/Stats.tsx');
+      return createStatsPage(container);
+    }
+  },
+  {
+    path: '/history',
+    title: 'Matchat - Oyun Geçmişim',
+    render: async (container) => {
+      const { createHistoryPage } = await import('./pages/History.tsx');
+      return createHistoryPage(container);
+    }
   }
-  const existingNames = [...studentGroups, ...exampleGroups].map((group) =>
-    group.name.toLocaleLowerCase("tr-TR"),
-  );
-  if (existingNames.includes(result.name.toLocaleLowerCase("tr-TR"))) {
-    groupFormStatus.textContent = "Bu isimde bir topluluk zaten var.";
-    return;
-  }
-  studentGroups.unshift({
-    id: window.crypto.randomUUID(),
-    name: result.name,
-    description: result.description,
-  });
-  saveLocalCollection(groupsStorageKey, studentGroups, "Topluluk");
-  groupForm.reset();
-  groupDialog.close();
-  showCommunityStatus(
-    "Topluluk bu tarayıcıda oluşturuldu. Henüz diğer öğrenciler tarafından görülemiyor.",
-  );
-  renderGroups();
-});
+  // Game routes handled separately with parameter
+];
 
-requiredElement<HTMLButtonElement>("#login-button").addEventListener(
-  "click",
-  () => accountDialog.showModal(),
-);
+/* --------------------------------------------------------------------------
+   ROUTER
+   ----------------------------------------------------------------------- */
+class Router {
+  private layout: ReturnType<typeof createLayout>;
+  private currentPage: { destroy?: () => void } | null = null;
+  private currentRoute: string = '/';
+  private routeVersion = 0;
+
+  constructor(layout: ReturnType<typeof createLayout>) {
+    this.layout = layout;
+    this.init();
+  }
+
+  private init(): void {
+    // Handle initial route
+    this.handleRoute(routeFromPathname(window.location.pathname));
+
+    // Listen for pushState navigation
+    window.addEventListener('matchat:route-change', ((e: CustomEvent) => {
+      this.handleRoute(e.detail.route);
+    }) as EventListener);
+
+    // Handle browser back/forward
+    window.addEventListener('popstate', () => {
+      this.handleRoute(routeFromPathname(window.location.pathname));
+    });
+
+    window.addEventListener('matchat:profile-ready', () => {
+      this.handleRoute(this.currentRoute);
+    });
+  }
+
+  private async handleRoute(pathname: string): Promise<void> {
+    const routeVersion = ++this.routeVersion;
+    this.currentRoute = pathname;
+    this.layout.setCurrentRoute(pathname);
+
+    // Clean up previous page
+    if (this.currentPage?.destroy) {
+      this.currentPage.destroy();
+      this.currentPage = null;
+    }
+
+    this.layout.showLoading();
+
+    try {
+      // Match game routes first (/game/:category)
+      const gameMatch = pathname.match(/^\/game\/([^/]+)$/);
+      if (gameMatch) {
+        const categoryId = gameMatch[1];
+        const { createGamePage } = await import('./pages/Game.tsx');
+        const page = await createGamePage(this.layout.getMain()!, categoryId);
+        if (routeVersion !== this.routeVersion) {
+          page.destroy?.();
+          return;
+        }
+        this.currentPage = page;
+        this.layout.getMain()!.setAttribute('data-category', categoryId);
+        document.title = `Matchat - ${categoryId} Oyunu`;
+        return;
+      }
+
+      // Match static routes
+      const route = routes.find(r => r.path === pathname);
+      if (route) {
+        const page = await route.render(this.layout.getMain()!);
+        if (routeVersion !== this.routeVersion) {
+          page.destroy?.();
+          return;
+        }
+        this.currentPage = page;
+        document.title = route.title;
+        return;
+      }
+
+      // 404 - redirect to lobby
+      this.navigate('/');
+    } catch (err) {
+      if (routeVersion !== this.routeVersion) return;
+      console.error('Route error:', err);
+      this.layout.clearMain();
+      this.layout.getMain()!.innerHTML = `
+        <div class="layout-loading" style="text-align: center; padding: var(--space-12);">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width: 64px; height: 64px; margin: 0 auto var(--space-4); color: var(--color-error);"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+          <h2 style="font-family: var(--font-heading); font-size: var(--text-xl); color: var(--color-text-primary); margin-bottom: var(--space-2)">Sayfa Bulunamadı</h2>
+          <p style="color: var(--color-text-secondary); margin-bottom: var(--space-6)">Bu sayfa mevcut değil veya taşınmış olabilir.</p>
+          <button class="btn btn-primary" onclick="window.matchatLayout.setRoute('/')">Lobiye Dön</button>
+        </div>
+      `;
+    }
+  }
+
+  navigate(path: string): void {
+    window.history.pushState({}, '', toAppPath(path));
+    this.handleRoute(path);
+  }
+
+  getCurrentRoute(): string { return this.currentRoute; }
 }
 
-const footerYear = document.querySelector<HTMLElement>("#current-year");
-if (footerYear) footerYear.textContent = String(new Date().getFullYear());
-
-const onboardingDialog = requiredElement<HTMLDialogElement>(
-  "#onboarding-dialog",
-);
-const onboardingStorageKey = "fikirfonksiyonu-onboarding-seen";
-requiredElement<HTMLButtonElement>("#onboarding-close").addEventListener(
-  "click",
-  () => onboardingDialog.close(),
-);
-requiredElement<HTMLButtonElement>("#onboarding-dismiss").addEventListener(
-  "click",
-  () => onboardingDialog.close(),
-);
-onboardingDialog.addEventListener("close", () => {
-  try {
-    window.localStorage.setItem(onboardingStorageKey, "true");
-  } catch {
-    themeStatus.textContent =
-      "Tanıtım tercihi kaydedilemedi; sayfa yenilenince yeniden gösterilebilir.";
+/* --------------------------------------------------------------------------
+   APP INITIALIZATION
+   ----------------------------------------------------------------------- */
+async function initApp(): Promise<void> {
+  // Wait for DOM
+  if (document.readyState === 'loading') {
+    await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve));
   }
+
+  const root = document.getElementById('app');
+  if (!root) {
+    console.error('Root element #app not found');
+    return;
+  }
+
+  // Initialize layout
+  const layout = createLayout(root);
+  window.matchatLayout = layout;
+
+  // Initialize router
+  const router = new Router(layout);
+
+  // Expose router globally for debugging
+  (window as any).matchatRouter = router;
+
+  // Ensure profile exists (will show avatar picker if needed)
+  await ensureProfile();
+
+  console.log('🎮 Matchat initialized!');
+}
+
+// Start app
+initApp().catch(console.error);
+
+/* --------------------------------------------------------------------------
+   GLOBAL ERROR HANDLING
+   ----------------------------------------------------------------------- */
+window.addEventListener('error', (e) => {
+  console.error('Global error:', e.error);
 });
 
-try {
-  if (window.localStorage.getItem(onboardingStorageKey) !== "true") {
-    onboardingDialog.showModal();
-  }
-} catch {
-  themeStatus.textContent =
-    "Tanıtım tercihine erişilemedi; bu oturumda tanıtım penceresi gösteriliyor.";
-  onboardingDialog.showModal();
-}
+window.addEventListener('unhandledrejection', (e) => {
+  console.error('Unhandled rejection:', e.reason);
+});

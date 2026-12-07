@@ -82,6 +82,8 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+// Veri katmanının (community-api) hataları backendErrorMessage ile önceden süzülmüş
+// olur; burası kimlik doğrulama ve ağ hatalarını da Türkçeye çevirir.
 function describeError(error: unknown): string {
   if (!(error instanceof Error)) return "İşlem tamamlanamadı. Lütfen tekrar dene.";
   const message = error.message.toLocaleLowerCase("tr-TR");
@@ -103,7 +105,34 @@ function describeError(error: unknown): string {
   ) {
     return "Sunucuya bağlanılamadı. İnternet bağlantını kontrol edip tekrar dene.";
   }
-  return error.message;
+
+  // Ham veritabanı/sürücü metinleri tablo, sütun ve kısıt adları sızdırabiliyor.
+  // Ayrıntıları yalnızca konsola yazıp kullanıcıya genel bir mesaj gösteriyoruz;
+  // ayrıntıyı görmek isteyen Yönetici → Geri bildirim üzerinden rapor verebilir.
+  const details = (error as { details?: unknown }).details;
+  const hint = (error as { hint?: unknown }).hint;
+  const code = (error as { code?: unknown }).code;
+  console.error("[community]", error.message, details ?? "", hint ?? "", code ?? "");
+
+  if (message.includes("duplicate key")) {
+    return "Bu kayıt zaten mevcut. Lütfen sayfayı yenileyip tekrar dene.";
+  }
+  if (message.includes("permission denied")) {
+    return "Bu işlem için oturum açman veya ekibin onayı gerekiyor.";
+  }
+  if (message.includes("row-level security")) {
+    return "Bu içeriği görüntüleme ya da değiştirme yetkin yok.";
+  }
+  if (message.includes("new row violates row-level") || message.includes("violates row-level security policy")) {
+    return "Bu kaydı oluşturma yetkin yok. Lütfen oturumunu kontrol edip tekrar dene.";
+  }
+  if (message.includes("relationship")) {
+    return "İşlem silinmiş bir kayda bağlı. Lütfen sayfayı yenile.";
+  }
+  if (message.includes("invalid api key") || message.includes("jwt expired")) {
+    return "Oturumun sona ermiş. Lütfen tekrar giriş yap.";
+  }
+  return "İşlem tamamlanamadı. Lütfen tekrar dene; sorun sürerse geri bildirimden bildir.";
 }
 
 function isReportReason(value: string): value is ReportReason {
@@ -472,18 +501,32 @@ export function initializeSocialCommunity(): void {
     authEmail.focus();
   }
 
+  // Seçilen dosyanın önizlemesi için üretilen blob adresi. Ekrandan düşünce
+  // serbest bırakılır; aksi halde her dosya seçimde bellekte yeni bir Blob asılı kalır.
+  let avatarPreviewUrl: string | null = null;
+
+  function releaseAvatarPreview(): void {
+    if (avatarPreviewUrl) {
+      URL.revokeObjectURL(avatarPreviewUrl);
+      avatarPreviewUrl = null;
+    }
+  }
+
   function updateAvatarPreview(
     target: HTMLElement,
     name: string,
     imageUrl: string | null,
   ): void {
     if (imageUrl) {
+      if (avatarPreviewUrl && avatarPreviewUrl !== imageUrl) releaseAvatarPreview();
       const image = element("img");
       image.alt = "Profil fotoğrafı";
       image.src = imageUrl;
       target.replaceChildren(image);
+      if (imageUrl.startsWith("blob:")) avatarPreviewUrl = imageUrl;
       return;
     }
+    releaseAvatarPreview();
     target.textContent = name.trim().slice(0, 1).toLocaleUpperCase("tr-TR") || "?";
   }
 
@@ -649,7 +692,7 @@ export function initializeSocialCommunity(): void {
       } catch (error) {
         setStatus(describeError(error));
       } finally {
-        like.disabled = false;
+        like.disabled = post.is_hidden;
       }
     });
 
@@ -2270,13 +2313,21 @@ export function initializeSocialCommunity(): void {
 
   const { data: authListener } = supabase.auth.onAuthStateChange(
     (event, session) => {
+      const applySessionUser = () =>
+        setSignedInUser(session?.user ?? null).catch((error: unknown) => {
+          setStatus(describeError(error));
+        });
+
       if (event === "PASSWORD_RECOVERY") {
-        setAuthMode("reset");
-        accountDialog.showModal();
+        // Kullanıcı yüklenmeden "reset" moduna geçilirse, geç tamamlanan
+        // setSignedInUser çağrısı sıfırlama formunu geçersiz kılabiliyordu.
+        void applySessionUser().finally(() => {
+          setAuthMode("reset");
+          if (!accountDialog.open) accountDialog.showModal();
+        });
+        return;
       }
-      void setSignedInUser(session?.user ?? null).catch((error: unknown) => {
-        setStatus(describeError(error));
-      });
+      void applySessionUser();
     },
   );
   void supabase.auth

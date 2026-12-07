@@ -92,8 +92,67 @@ function client() {
   return supabase;
 }
 
-function throwIfError(error: { message: string } | null): void {
-  if (error) throw new Error(error.message);
+export interface BackendErrorLike {
+  message?: string | null;
+  code?: string | null;
+  details?: string | null;
+  hint?: string | null;
+}
+
+// Veritabanı/PostgREST hataları tablo, sütun ve kısıt adlarını olduğu gibi sızdırıyor.
+// Kullanıcıya ham metin yerine Türkçe bir karşılık gösteriyoruz; ayrıntılar kaybolmasın
+// diye konsola yazılıyor. Yönetici onları Yönetici → Geri bildirim üzerinden görebilir.
+const DATABASE_ERROR_PATTERN =
+  /duplicate key|unique constraint|violates|permission denied|row-level security|security policy|does not exist|no function named|could not find the relationship|invalid api key|jwt expired|null value in/i;
+
+function isSqlStateCode(code: string): boolean {
+  return /^[0-9A-Z]{5}$/.test(code);
+}
+
+export function backendErrorMessage(error: BackendErrorLike): string {
+  const message = (error.message ?? "").trim();
+  const code = (error.code ?? "").trim();
+  if (!message) return "Beklenmeyen bir hata oluştu. Lütfen tekrar dene.";
+
+  // GoTrue'nun kullanıcıya dönmesi için tasarladığı mesajları ("Invalid login
+  // credentials" gibi) olduğu gibi bırakıyoruz; sosyal katman bunları Türkçeye çeviriyor.
+  const isDatabaseError = isSqlStateCode(code) || DATABASE_ERROR_PATTERN.test(message);
+  if (!isDatabaseError) return message;
+
+  console.error("[community-api]", message, error.details ?? "", error.hint ?? "", code);
+
+  if (/user already registered/i.test(message) || code === "23505") {
+    return "Bu kayıt zaten mevcut. Lütfen sayfayı yenileyip tekrar dene.";
+  }
+  if (/invalid login credentials/i.test(message)) {
+    return "E-posta veya şifre hatalı.";
+  }
+  if (/email not confirmed/i.test(message)) {
+    return "Önce e-postana gönderilen doğrulama bağlantısını aç.";
+  }
+  if (/rate limit|too many requests/i.test(message) || code === "42901") {
+    return "Çok fazla deneme yaptın. Biraz bekleyip tekrar dene.";
+  }
+  if (/invalid api key|jwt expired/i.test(message) || code === "PGRST301") {
+    return "Oturumunun süresi doldu. Sayfayı yenileyip tekrar giriş yap.";
+  }
+  if (/permission denied|row-level security|security policy/i.test(message) || code === "42501") {
+    return "Bu işlemi yapma yetkin yok. Oturumunu kontrol et, gerekirse yöneticiye başvur.";
+  }
+  if (/duplicate key|unique constraint/i.test(message)) {
+    return "Bu kayıt zaten mevcut. Lütfen sayfayı yenileyip tekrar dene.";
+  }
+  if (/violates|not-null|check constraint|null value in/i.test(message)) {
+    return "Girdiğin bilgiler kurallara uymuyor. Alanları kontrol edip tekrar dene.";
+  }
+  if (/does not exist|no function named|could not find the relationship/i.test(message)) {
+    return "Sayfa verilerinde bir eksik var. Lütfen sayfayı yenile ya da yöneticiye bildir.";
+  }
+  return "Beklenmeyen bir hata oluştu. Lütfen tekrar dene.";
+}
+
+function throwIfError(error: BackendErrorLike | null): void {
+  if (error) throw new Error(backendErrorMessage(error));
 }
 
 export async function registerWithEmail(input: {
@@ -154,7 +213,7 @@ async function signedAvatarUrl(path: string | null): Promise<string | null> {
   const { data, error } = await client()
     .storage.from("student-avatars")
     .createSignedUrl(path, 60 * 60);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   return data.signedUrl;
 }
 
@@ -164,7 +223,7 @@ export async function loadProfile(userId: string): Promise<StudentProfile> {
     .select("*")
     .eq("id", userId)
     .single();
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   return { ...data, avatar_url: await signedAvatarUrl(data.avatar_path) };
 }
 
@@ -221,7 +280,7 @@ export async function updateProfile(input: {
     if (newAvatarPath) {
       await db.storage.from("student-avatars").remove([newAvatarPath]);
     }
-    throw new Error(error.message);
+    throw new Error(backendErrorMessage(error));
   }
 
   if (
@@ -246,7 +305,7 @@ export async function loadPosts(userId: string): Promise<FeedPost[]> {
     .select("*")
     .order("created_at", { ascending: false })
     .limit(100);
-  if (postError) throw new Error(postError.message);
+  if (postError) throw new Error(backendErrorMessage(postError));
   const posts = postRows satisfies PostRow[];
   if (posts.length === 0) return [];
 
@@ -260,8 +319,8 @@ export async function loadPosts(userId: string): Promise<FeedPost[]> {
       .eq("user_id", userId)
       .in("post_id", postIds),
   ]);
-  if (profilesResult.error) throw new Error(profilesResult.error.message);
-  if (likesResult.error) throw new Error(likesResult.error.message);
+  if (profilesResult.error) throw new Error(backendErrorMessage(profilesResult.error));
+  if (likesResult.error) throw new Error(backendErrorMessage(likesResult.error));
 
   const likedIds = new Set(likesResult.data.map((like) => like.post_id));
   const profileById = new Map(
@@ -299,7 +358,7 @@ export async function loadProfileIdeas(userId: string): Promise<ProfileIdea[]> {
     .eq("author_id", userId)
     .order("created_at", { ascending: false })
     .limit(100);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   return data;
 }
 
@@ -333,7 +392,7 @@ export async function deletePost(input: {
 
 export async function isModerator(): Promise<boolean> {
   const { data, error } = await client().rpc("is_moderator");
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   return data;
 }
 
@@ -358,7 +417,7 @@ export async function loadContentReports(): Promise<ContentReport[]> {
     .select("*")
     .order("created_at", { ascending: false })
     .limit(100);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   return data;
 }
 
@@ -390,7 +449,7 @@ export async function loadSiteFeedback(): Promise<SiteFeedback[]> {
     .select("*")
     .order("created_at", { ascending: false })
     .limit(100);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   return data;
 }
 
@@ -411,7 +470,7 @@ export async function loadPostComments(postId: string): Promise<PostComment[]> {
     .eq("post_id", postId)
     .order("created_at", { ascending: true })
     .limit(100);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   if (comments.length === 0) return [];
 
   const authorIds = [...new Set(comments.map((comment) => comment.author_id))];
@@ -419,7 +478,7 @@ export async function loadPostComments(postId: string): Promise<PostComment[]> {
     .from("profiles")
     .select("*")
     .in("id", authorIds);
-  if (profileError) throw new Error(profileError.message);
+  if (profileError) throw new Error(backendErrorMessage(profileError));
 
   const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
   const avatarUrls = new Map<string, string | null>();
@@ -507,13 +566,13 @@ export async function loadGroups(userId: string): Promise<StudentGroup[]> {
       .from("group_join_requests")
       .select("group_id, requester_id, status"),
   ]);
-  if (groupsResult.error) throw new Error(groupsResult.error.message);
-  if (membershipsResult.error) throw new Error(membershipsResult.error.message);
-  if (requestsResult.error) throw new Error(requestsResult.error.message);
+  if (groupsResult.error) throw new Error(backendErrorMessage(groupsResult.error));
+  if (membershipsResult.error) throw new Error(backendErrorMessage(membershipsResult.error));
+  if (requestsResult.error) throw new Error(backendErrorMessage(requestsResult.error));
   const summariesResult = await db.rpc("get_group_summaries", {
     target_group_ids: groupsResult.data.map((group) => group.id),
   });
-  if (summariesResult.error) throw new Error(summariesResult.error.message);
+  if (summariesResult.error) throw new Error(backendErrorMessage(summariesResult.error));
   const joinedIds = new Set(
     membershipsResult.data.map((membership) => membership.group_id),
   );
@@ -598,7 +657,7 @@ export async function loadGroupJoinRequests(
     .eq("group_id", groupId)
     .eq("status", "pending")
     .order("created_at", { ascending: true });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   if (requests.length === 0) return [];
 
   const requesterIds = [...new Set(requests.map((request) => request.requester_id))];
@@ -606,7 +665,7 @@ export async function loadGroupJoinRequests(
     .from("profiles")
     .select("id, display_name, department")
     .in("id", requesterIds);
-  if (profilesError) throw new Error(profilesError.message);
+  if (profilesError) throw new Error(backendErrorMessage(profilesError));
   const profilesById = new Map(profiles.map((profile) => [profile.id, profile]));
 
   return requests.flatMap((request) => {
@@ -635,7 +694,7 @@ export async function loadGroupMembers(
     .select("user_id, joined_at")
     .eq("group_id", groupId)
     .order("joined_at", { ascending: true });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   if (members.length === 0) return [];
 
   const memberIds = members.map((member) => member.user_id);
@@ -643,7 +702,7 @@ export async function loadGroupMembers(
     .from("profiles")
     .select("id, display_name, department")
     .in("id", memberIds);
-  if (profilesError) throw new Error(profilesError.message);
+  if (profilesError) throw new Error(backendErrorMessage(profilesError));
   const profilesById = new Map(profiles.map((profile) => [profile.id, profile]));
 
   return members.flatMap((member) => {
@@ -681,7 +740,7 @@ export async function loadNotifications(
     .eq("recipient_id", userId)
     .order("created_at", { ascending: false })
     .limit(50);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   return data;
 }
 
@@ -693,7 +752,7 @@ export async function loadUnreadNotificationCount(
     .select("id", { count: "exact", head: true })
     .eq("recipient_id", userId)
     .is("read_at", null);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   return count ?? 0;
 }
 
@@ -752,7 +811,7 @@ export async function loadBlockedUsers(
     .select("blocked_id, created_at")
     .eq("blocker_id", userId)
     .order("created_at", { ascending: false });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   if (blocks.length === 0) return [];
 
   const ids = blocks.map((block) => block.blocked_id);
@@ -760,7 +819,7 @@ export async function loadBlockedUsers(
     .from("profiles")
     .select("id, display_name, department")
     .in("id", ids);
-  if (profileError) throw new Error(profileError.message);
+  if (profileError) throw new Error(backendErrorMessage(profileError));
   const profilesById = new Map(profiles.map((profile) => [profile.id, profile]));
   return blocks.flatMap((block) => {
     const profile = profilesById.get(block.blocked_id);
@@ -800,7 +859,7 @@ export async function loadMessages(
     : await messageQuery
         .order("created_at", { ascending: false })
         .limit(100);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(backendErrorMessage(error));
   const orderedMessages = [...messages].reverse();
   if (orderedMessages.length === 0) return [];
 
@@ -809,7 +868,7 @@ export async function loadMessages(
     .from("profiles")
     .select("*")
     .in("id", authorIds);
-  if (profileError) throw new Error(profileError.message);
+  if (profileError) throw new Error(backendErrorMessage(profileError));
   const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
   const avatarUrls = new Map<string, string | null>();
   await Promise.all(
