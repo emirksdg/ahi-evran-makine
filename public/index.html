@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#090c14" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta
+      name="description"
+      content="Matchat'te hesapsız eşleş, bilgi düellosu veya Yakın Tahmin oyna, oyun sonrası sohbet et."
+    />
+    <meta name="theme-color" content="#090c14" />
+    <title>Matchat — Eşleş, oyna, tanış</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/game.css" />
+    <script src="/socket.io/socket.io.js" defer></script>
+    <script src="/script.js" defer></script>
+  </head>
+  <body class="min-h-screen antialiased">
+    <div class="mx-auto flex min-h-screen w-full max-w-7xl flex-col px-4 sm:px-7">
+      <header class="flex h-[76px] items-center justify-between border-b border-white/[0.07]">
+        <a href="/" class="flex items-center gap-3 text-white no-underline" aria-label="Matchat ana ekran">
+          <span class="grid h-10 w-10 place-items-center rounded-2xl bg-lime-300 text-xl font-bold text-slate-950 shadow-[0_0_28px_rgba(168,240,122,0.2)]">m</span>
+          <span class="font-display text-xl font-bold tracking-tight">matchat<span class="text-lime-300">.</span></span>
+        </a>
+        <div class="flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-slate-300">
+          <span class="relative flex h-2 w-2" aria-hidden="true">
+            <span id="connection-pulse" class="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-50"></span>
+            <span id="connection-dot" class="relative inline-flex h-2 w-2 rounded-full bg-amber-400"></span>
+          </span>
+          <span id="connection-status" class="text-amber-200">Bağlanıyor…</span>
+        </div>
+      </header>
+
+      <main class="flex flex-1 flex-col py-8 sm:py-12">
+        <section id="lobby-screen" class="m-auto w-full max-w-3xl">
+          <div class="mb-7 flex flex-wrap items-end justify-between gap-4 sm:mb-9">
+            <div class="max-w-xl">
+              <p id="lobby-eyebrow" class="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-lime-200">8 soru · 2 oyuncu</p>
+              <h1 id="lobby-title" class="font-display text-4xl font-semibold leading-tight tracking-[-0.04em] text-white sm:text-5xl">Bilgi düellosu</h1>
+              <p id="lobby-description" class="mt-3 text-sm leading-6 text-slate-400 sm:text-base">Aynı soruya aynı anda cevap ver. İlk doğru cevap puanı alır.</p>
+            </div>
+            <div class="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5">
+              <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Senin rumuzun</p>
+              <p id="nickname" class="mt-0.5 text-sm font-semibold text-white" aria-live="polite">Bağlanıyor…</p>
+            </div>
+          </div>
+
+          <div class="glass-panel rounded-[26px] p-5 sm:p-7">
+            <div class="mb-4 flex items-end justify-between gap-3">
+              <div>
+                <p class="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Oyun modu</p>
+                <h2 class="mt-1 font-display text-lg font-semibold text-white">Nasıl oynayalım?</h2>
+              </div>
+              <p class="hidden text-xs text-slate-500 sm:block">Rakibinle aynı modu seç</p>
+            </div>
+            <div class="mode-grid grid gap-3">
+              <button type="button" class="mode-card rounded-xl border border-white/[0.09] bg-white/[0.025] p-4 text-left" data-mode="trivia" aria-pressed="true">
+                <span class="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-lime-300/10 font-display text-lg font-bold text-lime-200" aria-hidden="true">?</span>
+                <span class="block font-display text-base font-semibold text-white">Bilgi düellosu</span>
+                <span class="mt-1 block text-sm text-slate-400">8 soru · aynı anda cevapla</span>
+              </button>
+              <button type="button" class="mode-card rounded-xl border border-white/[0.09] bg-white/[0.025] p-4 text-left" data-mode="estimate" aria-pressed="false">
+                <span class="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-violet-300/10 font-display text-lg font-bold text-violet-200" aria-hidden="true">≈</span>
+                <span class="block font-display text-base font-semibold text-white">Yakın Tahmin</span>
+                <span class="mt-1 block text-sm text-slate-400">5 soru · en yakın tahmin 1 tam puan</span>
+              </button>
+            </div>
+
+            <div id="category-picker" class="mt-6">
+              <p class="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Kategori</p>
+              <div class="flex flex-wrap gap-2" role="group" aria-label="Soru kategorisi">
+                <button type="button" class="category-chip rounded-full border border-white/10 px-4 py-2.5 text-sm text-slate-300" data-category="history" aria-pressed="true">Tarih</button>
+                <button type="button" class="category-chip rounded-full border border-white/10 px-4 py-2.5 text-sm text-slate-300" data-category="science" aria-pressed="false">Bilim</button>
+                <button type="button" class="category-chip rounded-full border border-white/10 px-4 py-2.5 text-sm text-slate-300" data-category="film" aria-pressed="false">Film</button>
+                <button type="button" class="category-chip rounded-full border border-white/10 px-4 py-2.5 text-sm text-slate-300" data-category="series" aria-pressed="false">Dizi</button>
+              </div>
+            </div>
+
+            <div class="mt-6 border-t border-white/[0.07] pt-5">
+              <button id="start-button" type="button" class="group inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-lime-300 px-6 py-3 font-semibold text-slate-950 transition hover:bg-lime-200 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50">
+                Rakip ara <span class="transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section id="queue-screen" class="m-auto hidden w-full max-w-xl" aria-live="polite">
+          <div class="glass-panel rounded-[28px] px-6 py-12 text-center sm:px-12">
+            <div id="queue-spinner" class="spinner-ring mx-auto mb-6 h-14 w-14 rounded-full" aria-hidden="true"></div>
+            <div id="queue-found-icon" class="mx-auto mb-6 grid h-14 w-14 place-items-center rounded-full bg-lime-300/10 text-2xl font-bold text-lime-200 hidden" aria-hidden="true">✓</div>
+            <p id="queue-eyebrow" class="text-xs font-semibold uppercase tracking-[0.18em] text-lime-200">Eşleşme aranıyor</p>
+            <h1 id="queue-title" class="mt-3 font-display text-3xl font-semibold text-white">Rakip aranıyor</h1>
+            <p id="queue-description" class="mx-auto mt-3 max-w-sm text-sm leading-6 text-slate-400">Aynı modu seçen biri bulununca oyun başlayacak.</p>
+            <div id="queue-opponent" class="mt-5 hidden">
+              <p class="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Eşleştiğin oyuncu</p>
+              <p id="queue-opponent-name" class="mt-1 font-display text-lg font-semibold text-white"></p>
+            </div>
+            <p id="queue-wait-time" class="mt-4 text-xs tabular-nums text-slate-500" aria-live="polite">Bekleme: 0:00</p>
+            <button id="cancel-button" type="button" class="mt-8 min-h-11 rounded-xl border border-white/10 px-5 py-2.5 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:bg-white/[0.04]">Aramayı iptal et</button>
+          </div>
+        </section>
+
+        <section id="match-screen" class="hidden w-full" aria-label="Oyun ve sohbet">
+          <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <span class="grid h-10 w-10 place-items-center rounded-xl bg-lime-300 font-display text-lg font-bold text-slate-950">m</span>
+              <div>
+                <p class="font-display text-lg font-semibold text-white">Oyun odası</p>
+                <p id="match-caption" class="text-xs text-slate-500">Canlı eşleşme</p>
+              </div>
+            </div>
+            <button id="new-opponent-button" type="button" class="min-h-11 rounded-xl border border-white/10 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:border-rose-300/30 hover:bg-rose-300/[0.06] hover:text-rose-100">Yeni rakibe geç <span aria-hidden="true">↗</span></button>
+          </div>
+
+          <div class="mobile-match-tabs mb-3 grid grid-cols-2 rounded-xl border border-white/[0.08] bg-white/[0.03] p-1" role="tablist" aria-label="Maç görünümü">
+            <button id="game-tab" type="button" class="mobile-match-tab min-h-11 rounded-lg px-3 text-sm font-semibold" role="tab" aria-selected="true" aria-controls="game-panel" data-mobile-panel="game">Oyun</button>
+            <button id="chat-tab" type="button" class="mobile-match-tab min-h-11 rounded-lg px-3 text-sm font-semibold" role="tab" aria-selected="false" aria-controls="chat-panel" data-mobile-panel="chat">Sohbet</button>
+          </div>
+
+          <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.7fr)]">
+            <section id="game-panel" class="glass-panel min-w-0 rounded-[26px] p-4 sm:p-6" role="tabpanel" aria-label="Oyun alanı">
+              <div class="mb-5 flex flex-wrap items-center gap-3">
+                <div id="player-strip" class="flex min-w-0 flex-1 basis-full items-center justify-between gap-2 sm:basis-auto sm:justify-start sm:gap-3"></div>
+                <span id="round-badge" class="shrink-0 rounded-full border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-300"></span>
+              </div>
+              <div id="game-status" class="mb-4 min-h-6 text-center text-sm font-medium text-slate-300" aria-live="polite"></div>
+              <div id="timer-wrap" class="mb-5 hidden" aria-label="Cevaplama süresi">
+                <div class="flex justify-between text-xs text-slate-400"><span>Süre</span><span id="timer-label">20 sn</span></div>
+                <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div id="timer-bar" class="h-full rounded-full bg-lime-300 transition-[width] duration-300"></div></div>
+              </div>
+
+              <div id="trivia-panel" class="hidden">
+                <p id="question-text" class="mx-auto mb-5 max-w-2xl text-center font-display text-xl font-semibold leading-snug text-white sm:text-2xl"></p>
+                <div id="answer-options" class="mx-auto grid max-w-2xl gap-2 sm:grid-cols-2"></div>
+              </div>
+              <div id="estimate-panel" class="hidden">
+                <p id="estimate-question-text" class="mx-auto mb-3 max-w-2xl text-center font-display text-xl font-semibold leading-snug text-white sm:text-2xl"></p>
+                <p id="estimate-unit" class="mb-4 text-center text-sm text-slate-400"></p>
+                <form id="estimate-form" class="mx-auto flex max-w-lg flex-col gap-3 sm:flex-row">
+                  <label class="sr-only" for="estimate-input">Sayı tahminin</label>
+                  <input id="estimate-input" type="number" min="0" max="1000000000" step="1" inputmode="numeric" required placeholder="Tahminini yaz" class="min-h-12 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0b101b] px-4 text-base text-white placeholder:text-slate-600" />
+                  <button id="estimate-submit" type="submit" class="min-h-12 rounded-xl bg-lime-300 px-5 font-semibold text-slate-950 transition hover:bg-lime-200 disabled:cursor-not-allowed disabled:opacity-50">Tahmin et</button>
+                </form>
+                <p id="estimate-feedback" class="mt-4 min-h-6 text-center text-sm text-slate-300" aria-live="polite"></p>
+              </div>
+
+              <div id="result-panel" class="mt-5 hidden rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4 text-center">
+                <p id="result-title" class="font-display text-xl font-semibold text-white"></p>
+                <p id="result-description" class="mt-1 text-sm text-slate-400"></p>
+                <p id="rematch-status" class="mt-3 min-h-5 text-xs text-lime-200" aria-live="polite"></p>
+                <button id="rematch-button" type="button" class="mt-3 min-h-11 rounded-xl bg-violet-300 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-violet-200">Tekrar oyna</button>
+              </div>
+            </section>
+
+            <aside id="chat-panel" class="glass-panel flex min-h-[430px] flex-col overflow-hidden rounded-[26px] lg:sticky lg:top-5 lg:h-[min(640px,calc(100vh-7rem))]" role="tabpanel" aria-label="Rakibinle sohbet">
+              <div class="flex items-center justify-between border-b border-white/[0.07] px-4 py-4">
+                <div>
+                  <h2 class="font-display text-base font-semibold text-white">Maç sohbeti</h2>
+                  <p class="mt-0.5 text-xs text-slate-500">Oyun bitince de burada kalır</p>
+                </div>
+                <span class="rounded-full bg-teal-300/10 px-2.5 py-1 text-[11px] font-medium text-teal-200">1:1 oda</span>
+              </div>
+              <div id="chat-log" class="chat-scroll flex flex-1 flex-col gap-3 overflow-y-auto p-4" role="log" aria-live="polite" aria-relevant="additions text">
+                <div id="chat-empty" class="m-auto max-w-[220px] text-center">
+                  <span class="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-2xl bg-violet-300/10 text-xl text-violet-200" aria-hidden="true">✦</span>
+                  <p class="text-sm font-medium text-slate-300">İlk mesajı sen gönder.</p>
+                  <p class="mt-1 text-xs leading-5 text-slate-500">Tanışın, oyunu konuşun, yeni bir konu bulun.</p>
+                </div>
+              </div>
+              <form id="chat-form" class="border-t border-white/[0.07] p-3">
+                <label class="sr-only" for="chat-input">Mesajını yaz</label>
+                <div class="flex gap-2">
+                  <input id="chat-input" type="text" maxlength="500" autocomplete="off" placeholder="Mesajını yaz…" class="min-h-11 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0b101b] px-3 text-sm text-white placeholder:text-slate-600" />
+                  <button type="submit" aria-label="Mesajı gönder" class="min-h-11 min-w-11 rounded-xl bg-lime-300 font-bold text-slate-950 transition hover:bg-lime-200 active:scale-95">↗</button>
+                </div>
+                <p class="mt-2 px-1 text-[10px] leading-4 text-slate-600">Mesajlar olduğu gibi iletilir. HTML kodu çalıştırılmaz; oda rakibinle sınırlıdır.</p>
+              </form>
+            </aside>
+          </div>
+        </section>
+      </main>
+
+      <footer class="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] py-4 text-[11px] text-slate-600">
+        <span>Misafir modu · Üyelik gerekmez</span>
+        <span>Maç sonrası sohbet açık</span>
+      </footer>
+    </div>
+
+    <div id="toast" class="fixed bottom-5 left-1/2 z-50 hidden max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-xl border border-white/10 bg-[#172033] px-4 py-3 text-sm text-white shadow-2xl" role="status" aria-live="polite"></div>
+  </body>
+</html>

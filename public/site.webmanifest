@@ -1,0 +1,38 @@
+{
+  "name": "Matchat",
+  "short_name": "Matchat",
+  "description": "Eşleş, oyna, sohbet et. Kategori quiz yarışmaları, canlı eşleşme ve sohbet.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "tr",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["games", "social", "entertainment"],
+  "screenshots": [],
+  "shortcuts": [
+    {
+      "name": "Hızlı Eşleş",
+      "short_name": "Eşleş",
+      "description": "Rastgele bir kategoride hızlıca eşleş",
+      "url": "/?quickmatch=true",
+      "icons": [{ "src": "favicon.svg", "sizes": "192x192" }]
+    },
+    {
+      "name": "Liderlik Tablosu",
+      "short_name": "Liderler",
+      "description": "Haftalık ve tüm zamanlar liderlik tablosunu gör",
+      "url": "/leaderboard",
+      "icons": [{ "src": "favicon.svg", "sizes": "192x192" }]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Matchat",
+  "short_name": "Matchat",
+  "description": "Hesapsız gerçek zamanlı bilgi düellosu ve yakın tahmin oyunu.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090c14",
+  "theme_color": "#090c14",
+  "orientation": "portrait"
+}
